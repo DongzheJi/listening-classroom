@@ -1,0 +1,14 @@
+/_local/
+/dist/
+/.playwright-mcp/
+__pycache__/
+*.py[cod]
+*.tmp
+*.part
+/ListeningClassroom/lessons/
+/ListeningClassroom/离线打开课堂.html
+/ListeningClassroom/runtime/python/
+/ListeningClassroom/runtime/ffmpeg/
+/ListeningClassroom/runtime/models/
+/ListeningClassroom/runtime/whisper/
+/ListeningClassroom/vendor/

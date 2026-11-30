@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142645">
+  <title>英语听力课堂</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/classroom.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="/" aria-label="英语听力课堂首页">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span>英语听力课堂<small>Listening Classroom</small></span>
+      </a>
+      <button class="button light" id="import-open" type="button"><span aria-hidden="true">＋</span> 导入新课件</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div id="system-status" class="system-status" role="status">正在打开课件…</div>
+    <p id="offline-status" class="system-status" hidden>本地文件模式。添加课件请运行文件夹中的「导入离线课件.bat」。</p>
+    <section id="empty" class="empty card" hidden>
+      <h1>导入一套听力材料</h1>
+      <p>添加试卷、答案解析和录音，即可在课堂上按小题播放。</p>
+      <button class="button primary" id="empty-import">导入课件</button>
+    </section>
+    <section id="workspace" hidden>
+      <div class="lesson-heading">
+        <div>
+          <div class="label">当前课件</div>
+          <h1 id="lesson-name"></h1>
+          <p id="lesson-stats"></p>
+        </div>
+        <label class="lesson-picker"><span>切换课件</span><select id="lesson-select"></select></label>
+      </div>
+      <p id="warning" role="status" class="warning" hidden></p>
+      <div class="class-grid">
+        <aside class="card navigator" aria-label="小题导航">
+          <div class="nav-heading"><h2>小题导航</h2><span id="nav-count"></span></div>
+          <div id="nav-groups"></div>
+          <div class="nav-footer"><span class="status-dot"></span> 当前小题 <span class="review-dot"></span> 待校对</div>
+        </aside>
+
+        <div class="right-col">
+          <article class="card question-card" aria-labelledby="question-prompt">
+            <div class="question-top">
+              <div class="question-tags"><span id="question-label" class="number-tag"></span><span id="group-label" class="group-tag"></span></div>
+              <div class="question-nav">
+                <button id="prev" class="button icon-btn" aria-label="上一题" title="上一题">‹</button>
+                <button id="next" class="button icon-btn" aria-label="下一题" title="下一题">›</button>
+              </div>
+            </div>
+            <h2 id="question-prompt" tabindex="-1"></h2>
+            <ol id="question-options" class="options"></ol>
+            <div class="answer-actions">
+              <button id="answer-toggle" class="button subtle" aria-controls="answer-panel" aria-expanded="false">显示答案与解析</button>
+              <button id="text-toggle" class="button subtle" aria-controls="text-panel" aria-expanded="false">显示听力原文</button>
+            </div>
+            <div id="answer-panel" class="reveal" hidden><h3>答案与解析</h3><p id="answer"></p><p id="explanation"></p></div>
+            <div id="text-panel" class="reveal" hidden><h3 id="text-title">听力原文</h3><p id="transcript" lang="en"></p></div>
+          </article>
+
+          <section class="card player" aria-labelledby="player-title">
+            <div class="player-heading">
+              <div><h2 id="player-title">片段播放</h2><p id="clip-summary"></p></div>
+              <button id="trim-open" class="button subtle trim-button">微调片段</button>
+            </div>
+            <audio id="clip" preload="metadata"></audio>
+            <div class="play-row">
+              <button id="play" class="button primary play-button" aria-label="播放" title="播放">
+                <span class="play-symbol" aria-hidden="true"></span><span id="play-label">播放</span>
+              </button>
+              <button id="replay" class="button icon-btn replay-button" aria-label="从头重播" title="从头重播">↺</button>
+              <span id="elapsed" class="time">00:00</span>
+              <input id="seek" class="seek" type="range" min="0" max="1" value="0" step="0.01" aria-label="片段播放进度">
+              <span id="duration" class="time">00:00</span>
+              <label class="speed-label"><span class="sr-only">播放速度</span><select id="speed" aria-label="播放速度">
+                <option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option>
+              </select></label>
+            </div>
+            <p id="player-error" class="error-text" role="status" hidden></p>
+          </section>
+        </div>
+      </div>
+      <footer class="lesson-footer">
+        <span>音频与课件存储在本机</span>
+        <div><a id="paper-link">下载原试卷</a><a id="guide-link">下载答案解析</a></div>
+      </footer>
+    </section>
+  </main>
+
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <form id="import-form">
+      <div class="dialog-heading"><div><h2 id="import-title">导入新课件</h2><p>选择三份配套材料，网页会自动匹配小题与音频。</p></div><button type="button" class="button icon-btn close-dialog" aria-label="关闭">×</button></div>
+      <label class="form-field"><span>课件名称 <small>可选</small></span><input id="title-field" type="text" maxlength="100" placeholder="默认使用试卷文件名"></label>
+      <div class="upload-fields">
+        <label class="file-field"><span>听力音频 <small>MP3、WAV、M4A 等</small></span><input type="file" name="audio" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.wma,.mp4,.webm" required></label>
+        <label class="file-field"><span>原试卷 <small>DOCX、文字 PDF、TXT</small></span><input type="file" name="paper" accept=".docx,.pdf,.txt" required></label>
+        <label class="file-field"><span>答案解析 <small>建议含按段编号的听力原文</small></span><input type="file" name="guide" accept=".docx,.pdf,.txt" required></label>
+      </div>
+      <p id="import-status" class="form-status" role="status" aria-live="polite" hidden></p>
+      <div class="dialog-actions"><button class="button primary" id="import-submit" type="submit">开始解析并切分</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="trim-dialog" aria-labelledby="trim-title">
+    <form id="trim-form">
+      <div class="dialog-heading"><div><h2 id="trim-title">微调片段</h2><p id="trim-subtitle"></p></div><button type="button" class="button icon-btn close-dialog" aria-label="关闭">×</button></div>
+      <div class="trim-source"><label for="source">听力原录音</label><audio id="source" controls preload="metadata"></audio></div>
+      <div class="trim-fields">
+        <label class="form-field"><span>起点 <small>秒</small></span><input id="trim-a" type="number" min="0" step="0.01" required><button id="mark-a" type="button" class="button subtle">使用当前播放位置</button></label>
+        <label class="form-field"><span>终点 <small>秒</small></span><input id="trim-b" type="number" min="0" step="0.01" required><button id="mark-b" type="button" class="button subtle">使用当前播放位置</button></label>
+      </div>
+      <p id="trim-status" class="form-status" role="status" hidden></p>
+      <div class="dialog-actions"><button class="button subtle" type="button" id="preview">试听区间</button><button class="button primary" id="trim-save" type="submit">保存片段</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

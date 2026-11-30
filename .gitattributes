@@ -1,0 +1,9 @@
+* text=auto
+*.bat text eol=crlf
+*.py text eol=lf
+*.js text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+# Preserve the upstream license file verbatim.
+ListeningClassroom/runtime/licenses/LLVM-MinGW.txt -whitespace

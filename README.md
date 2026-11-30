@@ -1,0 +1,23 @@
+# 英语听力课堂
+
+Windows 10/11 x64 上运行的离线听力课件工具。导入录音、试卷和答案解析后，可以逐题播放、展示原文与解题标注，并调整音频切分区间。
+
+## 复制到另一台电脑
+
+完整复制 `ListeningClassroom` 文件夹到目标电脑的可写目录，双击 `Start.bat`。运行环境、模型和当前课件随文件夹携带。新课件成功导入后会替换旧课件。浏览器连不上本机服务时，也可以双击 `打开离线课堂.bat`。从文件模式导入材料，双击 `导入离线课件.bat`。
+
+## 从 GitHub 更新
+
+Git 记录程序源码。运行环境、模型和已导入课件保存在本地。首次获取仓库后，从同版本的 Windows 免安装 ZIP 解压 `ListeningClassroom`，将其中的 `runtime` 和 `vendor` 拷到 Git 检出目录里的 `ListeningClassroom`。之后可在仓库根目录执行 `git pull --ff-only` 更新源码，再运行 `ListeningClassroom/Start.bat`。
+
+如果只需要使用程序，直接解压 Windows 免安装 ZIP 即可。学校电脑无需安装 Git 或 Python。
+
+## 制作 Windows 发布包
+
+在已有运行文件的仓库根目录执行以下命令。
+
+```powershell
+.\ListeningClassroom\runtime\python\python.exe -B .\scripts\package_release.py
+```
+
+输出位于 `dist`。发布包从空课件库启动。保存在本机的旧版本和原始测试资料位于 `_local`。课件格式和使用方式见 [使用说明](ListeningClassroom/使用说明.md)。
