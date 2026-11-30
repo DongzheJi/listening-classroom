@@ -13,7 +13,8 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; min-width: 280px; }
+body { margin: 0; min-width: 280px; min-height: 100vh; display: flex; flex-direction: column; }
+body > main { flex: 1; }
 button, input, select { font: inherit; }
 button, select, a { -webkit-tap-highlight-color: transparent; }
 button:not(:disabled), select { cursor: pointer; }
@@ -104,6 +105,8 @@ select { color: var(--ink); border: 1px solid var(--line); border-radius: 8px; b
 .speed-label select { font-size: 12px; }
 .lesson-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 15px 2px 25px; color: var(--muted); font-size: 12px; }
 .lesson-footer a { margin-left: 13px; }
+.project-footer { border-top: 1px solid var(--line); padding-block: 15px; text-align: center; color: var(--muted); font-size: 12px; }
+.project-footer span { color: var(--ink); font-weight: 650; }
 .system-status:not(:empty) { padding-block: 20px; color: var(--muted); }
 .empty { padding: 35px; margin-top: 28px; }
 .empty p { margin-block: 12px 20px; color: var(--muted); }
