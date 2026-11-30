@@ -36,6 +36,7 @@ def build_release():
         with ZipFile(temporary, "w", ZIP_DEFLATED, compresslevel=4) as archive:
             for path in sorted(paths):
                 archive.write(path, path.relative_to(REPOSITORY).as_posix())
+            archive.write(REPOSITORY / "LICENSE", "ListeningClassroom/LICENSE")
             archive.writestr("ListeningClassroom/离线打开课堂.html", render_offline_page([]).encode("utf-8"))
         with ZipFile(temporary) as archive:
             bad_file = archive.testzip()

@@ -23,3 +23,7 @@ Git 记录程序源码。运行环境、模型和已导入课件保存在本地�
 ```
 
 输出位于 `dist`。发布包从空课件库启动。保存在本机的旧版本和原始测试资料位于 `_local`。课件格式和使用方式见 [使用说明](ListeningClassroom/使用说明.md)。
+
+## 许可证
+
+项目原创源码与文档采用 [MIT 许可证](LICENSE)。随免安装包分发的模型和运行组件适用各自的许可证。当前使用的 FFmpeg 构建采用 GPLv3。详见 [第三方组件](ListeningClassroom/runtime/licenses/第三方组件.md)。
