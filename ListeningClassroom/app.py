@@ -206,9 +206,15 @@ def process(key, inputs, title):
     try:
         update_job(key, "working", "正在读取试卷和答案解析。扫描 PDF 会逐页识别，请稍候…")
         questions, groups = parse_questions(read_document(folder / inputs["paper"]["file"]))
-        texts, answers, notes, evidence = read_guide(folder / inputs["guide"]["file"], set(map(int, questions)))
+        prompts = {}
+        texts, answers, notes, evidence = read_guide(
+            folder / inputs["guide"]["file"], set(map(int, questions)), groups, prompts,
+            progress=lambda page, total: update_job(key, "working", f"正在识别扫描版答案解析，第 {page}/{total} 页…"),
+        )
         for num, question in questions.items():
             question.update(answer=answers.get(int(num), ""), explanation=notes.get(int(num), ""))
+            if not question["prompt"]:
+                question["prompt"] = prompts.get(num, "")
         warnings = []
         if not answers:
             warnings.append("答案解析中未识别出题号与答案，请打开原文件核对。")

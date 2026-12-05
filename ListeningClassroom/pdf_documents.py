@@ -76,7 +76,7 @@ def recognize_page(page):
     return re.sub(r"(?<=[\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])", "", text)
 
 
-def read_pdf(path):
+def read_pdf(path, progress=None):
     sys.path.insert(0, str(ROOT / "vendor"))
     try:
         try:
@@ -101,10 +101,12 @@ def read_pdf(path):
     pieces = []
     styles = bytearray()
     try:
-        for page in document:
+        for index, page in enumerate(document, start=1):
             try:
                 text, marks = extracted_text(page, raw)
                 if sum(character.isalpha() for character in text) < 12 and any(page.get_objects()):
+                    if progress is not None:
+                        progress(index, len(document))
                     text = recognize_page(page)
                     marks = bytes([UNFORMATTED_SCAN]) * len(text)
                 pieces.append(text)

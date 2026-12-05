@@ -17,8 +17,22 @@ QUESTION = re.compile(r"^\s*(\d{1,3})\s*[.．、)）]\s*(.*)")
 CHOICE = re.compile(r"(?<![A-Za-z])([A-D])\s*[.．、)）]\s*")
 PASSAGE = re.compile(r"^\s*(?:Text|Passage|Recording|Dialogue|Conversation|Material|原文|材料|录音|对话)\s*(?:第\s*)?(\d{1,3})(?!\d)", re.I)
 RANGE = re.compile(r"听\s*第\s*(\d+)\s*段.*?回答\s*第?\s*([\d\s、，,至到～~—–-]+)\s*题")
-SECTION = re.compile(r"^(?:第[一二三四五12345]\s*部分\s*[：: ]*)?\s*(?:英语\s*)?听\s*力(?:[（(：:\s]|$)|^(?:Part\s+[I1][.:\s]+)?Listening(?:\s*(?:[（(:：]|Comprehension|Test|$))", re.I)
+SECTION = re.compile(r"^(?:第[一二三四五12345]\s*部分\s*[：: ]*)?\s*(?:英语\s*)?听\s*力(?:[（(：:\s]|$)|^(?:Part\s+(?:[IVX]+|\d+)[.:\s]+)?Listening(?:\s*(?:[（(:：]|Comprehension|Test|$))", re.I)
 NEXT_SECTION = re.compile(r"^(?:第[一二三四五12345]\s*部分\s*[：: ]*)?\s*(?:阅\s*读(?:理解)?|语言运用|完形填空|语法填空|写作)(?:[（(：:\s]|$)|^(?:Part\s+[IVX2-9]+[.:\s]+)?Reading(?:\s*[（(:：]|\s+Comprehension|\s*$)", re.I)
+ENGLISH_RANGE = re.compile(
+    r"^Questions?\s+(\d+)(?:\s*(?:to|through|[-–—])\s*(\d+))?\s+(?:is|are)\s+based\s+on\s+(?:the\s+)?(conversation|passage|recording|dialogue)\b", re.I
+)
+NUMBER_WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+SECTIONED_HEADING = re.compile(
+    rf"^(conversation|passage|recording|dialogue)\s+(\d{{1,2}}|{'|'.join(NUMBER_WORDS[1:])})\s*[.：:;；)]?\s*$", re.I
+)
+GUIDE_QUESTION = re.compile(r"^(\d{1,3})\s*[.．,，、)）]\s*((?:who|whom|whose|what|when|where|why|which|how|according|in|of|from)\b.*)", re.I)
+PREFIX_TAGS = re.compile(r"(?:[\[［]\s*\d{1,3}\s*[\]］]\s*|【\s*\d{1,3}\s*】\s*)+")
+SENTENCE_END = re.compile(r"[.!?][’”\"']?(?=\s+[A-Z]|\s*$)")
+GUIDE_KEY = re.compile(
+    r"(?:正确答案(?:为|是|[:：])|故选)\s*([A-D])(?![A-Za-z])|(?<![A-Za-z])([A-D])\s*(?:项\s*与.{0,18}?相符|(?:项\s*|为\s*|是\s*)?正确)|选项\s*([A-D])\s*.{0,12}?[，,]\s*故正确"
+)
+ANSWER_ROW_KEY = re.compile(r"(?<!\S)(\d{1,3})\s*[.．、)）]\s*([A-D])(?=\s|$)")
 QUESTION_TAG = r"[（(]\s*(?:第\s*)?\d{1,3}(?:\s*[,，、-]\s*\d{1,3})*(?:\s*题)?\s*[)）]"
 QUESTION_TAGS = re.compile(rf"{QUESTION_TAG}(?:\s*{QUESTION_TAG})*")
 
@@ -82,8 +96,19 @@ def listening_section(lines):
 def parse_questions(text):
     questions = {}
     blocks = {}
+    labels = {}
+    sequence = Counter()
     current = None
     for line in listening_lines(text):
+        english = ENGLISH_RANGE.match(line)
+        if english:
+            first, last = int(english[1]), int(english[2] or english[1])
+            if 0 <= last - first <= 50:
+                kind = english[3].lower()
+                sequence[kind] += 1
+                labels[first] = (kind, sequence[kind], list(range(first, last + 1)))
+            current = None
+            continue
         span = RANGE.search(line)
         if span:
             numbers = [int(n) for n in re.findall(r"\d+", span[2])]
@@ -111,6 +136,11 @@ def parse_questions(text):
 
     output = {}
     groups = {}
+    section_labels = {}
+    for kind, index, numbers in labels.values():
+        passage = max(blocks, default=0) + 1
+        blocks[passage] = numbers
+        section_labels[passage] = (kind, index)
     passage_by_number = {number: passage for passage, numbers in blocks.items() for number in numbers}
     reserved = set(blocks)
     next_passage = 1
@@ -119,10 +149,10 @@ def parse_questions(text):
         options = list(CHOICE.finditer(raw))
         if options and options[0][1] == "A":
             prompt = raw[:options[0].start()].strip()
-            choices = [
+            choices = sorted(
                 f"{match[1]}. {raw[match.end():options[i+1].start() if i+1 < len(options) else len(raw)].strip()}"
                 for i, match in enumerate(options)
-            ]
+            )
         else:
             prompt, choices = raw, []
         passage = passage_by_number.get(number)
@@ -131,18 +161,138 @@ def parse_questions(text):
                 next_passage += 1
             passage = next_passage
         groups.setdefault(passage, {"id": passage, "nums": []})["nums"].append(number)
+        if passage in section_labels:
+            groups[passage]["label"] = section_labels[passage]
         output[str(number)] = {"prompt": prompt, "options": choices, "group": passage}
     return output, list(groups.values())
 
 
-def read_guide(path, numbers):
+def read_guide(path, numbers, groups=(), prompts=None, progress=None):
     if path.suffix.lower() == ".docx":
         text, bold = read_word(path, include_bold=True)
     elif path.suffix.lower() == ".pdf":
-        text, bold = read_pdf(path)
+        text, bold = read_pdf(path, progress=progress)
     else:
         text, bold = read_document(path), None
-    return parse_guide(text, numbers, bold)
+    sequential = parse_guide(text, numbers, bold)
+    if not any(group.get("label") for group in groups):
+        return sequential
+    texts, answers, notes, evidence, guide_prompts = parse_sectioned_guide(text, bold, groups)
+    if not texts:
+        return sequential
+    if prompts is not None:
+        prompts.update(guide_prompts)
+    written, keys, explanations, marks = sequential
+    unlabelled = {group["id"] for group in groups if "label" not in group}
+    texts.update((key, value) for key, value in written.items() if key in unlabelled)
+    evidence.update((key, value) for key, value in marks.items() if key in unlabelled)
+    return texts, keys | answers, explanations | notes, evidence
+
+
+def parse_sectioned_guide(text, bold, groups):
+    """Recover transcript and questions from guides with Conversation/Passage/Recording labels."""
+    passages = {group["label"]: group for group in groups if "label" in group}
+    numbers = {number for group in passages.values() for number in group["nums"]}
+    texts, answers, notes, evidence, prompts = {}, {}, {}, {}, {}
+    group = question = None
+    lines, question_lines = [], []
+
+    def save_question():
+        if question is None:
+            return
+        prompt = " ".join(question_lines[:2]).split("?", 1)
+        if len(prompt) == 2:
+            value = re.split(r"[\u3400-\u9fff]", prompt[0], maxsplit=1)[0].strip()
+            if value:
+                prompts[str(question)] = value + "?"
+        explanation = "".join(line.strip(" \t|;:.,，。/\\@©") for line in question_lines[1:]
+                              if not CHOICE.match(line) and len(re.findall(r"[\u3400-\u9fff]", line)) >= 6)
+        if explanation:
+            notes[question] = explanation
+            for match in GUIDE_KEY.finditer(explanation):
+                answers.setdefault(question, next(key for key in match.groups() if key))
+
+    def save_passage():
+        if not group or not lines:
+            return
+        clean, suffix_spans, length = [], [], 0
+        for line, offset in lines:
+            styles = None if bold is None else bold[offset:offset + len(line)]
+            if styles and all(style == UNFORMATTED_SCAN for style in styles):
+                line = re.sub(r"[ \t]{2,}", " ", line)
+                styles = styles[:len(line)]
+            value, suffix = marked_line(line, styles, set(group["nums"]))
+            suffix_spans.extend({**span, "start": span["start"] + length,
+                                 "end": span["end"] + length} for span in suffix)
+            clean.append(value)
+            length += len(value) + 1
+        # Square-bracket numbers in this format introduce the evidence that follows.
+        source = "\n".join(clean)
+        output, cursor = "", 0
+        spans = []
+        tags = list(PREFIX_TAGS.finditer(source))
+        for index, tag in enumerate(tags):
+            output += source[cursor:tag.start()]
+            cursor = tag.end()
+            upper = tags[index + 1].start() if index + 1 < len(tags) else len(source)
+            excerpt = source[cursor:upper]
+            sentence = SENTENCE_END.search(excerpt)
+            end = sentence.end() if sentence else min(len(excerpt.rstrip()), 250)
+            numbers = sorted(set(map(int, re.findall(r"\d+", tag[0]))) & set(group["nums"]))
+            if end > 0 and numbers:
+                spans.append({"start": len(output), "end": len(output) + end, "questions": numbers})
+        output += source[cursor:]
+        for span in suffix_spans:
+            start, end = (position - sum(min(position, tag.end()) - tag.start() for tag in tags
+                                        if tag.start() < position) for position in (span["start"], span["end"]))
+            if start < end:
+                spans.append({**span, "start": start, "end": end})
+        spans.sort(key=lambda span: span["start"])
+        texts[group["id"]], evidence[group["id"]] = output, spans
+
+    offset = 0
+    for raw in text.splitlines(keepends=True):
+        line = raw.strip()
+        left = offset + len(raw) - len(raw.lstrip())
+        offset += len(raw)
+        if group and (NEXT_SECTION.match(line) or re.match(r"^Section\s+(?:\w|\W)?\s*$", line, re.I)):
+            save_question()
+            save_passage()
+            group = question = None
+            lines, question_lines = [], []
+            if NEXT_SECTION.match(line):
+                break
+            continue
+        heading = SECTIONED_HEADING.match(line)
+        if heading:
+            save_question()
+            save_passage()
+            number = int(heading[2]) if heading[2].isdigit() else NUMBER_WORDS.index(heading[2].lower())
+            candidate = passages.get((heading[1].lower(), number))
+            group = candidate if candidate and candidate["id"] not in texts else None
+            question = None
+            lines, question_lines = [], []
+        elif group and line:
+            match = GUIDE_QUESTION.match(line)
+            if match and int(match[1]) in group["nums"]:
+                save_question()
+                question, question_lines = int(match[1]), [match[2]]
+            elif question is not None and not (match and int(match[1]) not in numbers):
+                question_lines.append(line)
+            elif ((len(re.findall(r"[A-Za-z]+", line)) >= 2 or re.fullmatch(r"[A-Za-z]{4,}[.!?]", line))
+                  and not re.search(r"[\u3400-\u9fff]", line) and not CHOICE.match(line)
+                  and not re.match(r"^(?:[@©]|.{0,6}\b20\d\d[./]\d+\b)", line)):
+                lines.append((line, left))
+    save_question()
+    save_passage()
+    # Some guides repeat the keys in a table at the back, after the explanations.
+    for line in text.splitlines():
+        row = list(ANSWER_ROW_KEY.finditer(line))
+        row_numbers = [int(key[1]) for key in row]
+        if (len(row) >= 3 and all(b > a for a, b in zip(row_numbers, row_numbers[1:]))
+                and all(number in numbers for number in row_numbers) and not re.search(r"[A-Za-z]{3,}", line)):
+            answers.update((int(key[1]), key[2]) for key in row)
+    return texts, answers, notes, evidence, prompts
 
 
 def marked_line(line, bold, numbers):
@@ -320,7 +470,6 @@ def match_passage(reference, vocabulary, ngrams, cursor):
 
 
 def announcer_matches(words):
-    number_words = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
     markers = {}
     for i, (word, _, _) in enumerate(words[:-1]):
         if word not in {"text", "passage", "recording", "dialogue", "conversation"}:
@@ -329,9 +478,9 @@ def announcer_matches(words):
         if j >= len(words):
             continue
         number = words[j][0]
-        if number.isdigit() or number in number_words:
-            value = int(number) if number.isdigit() else number_words.index(number)
-            markers.setdefault(value, (i, j + 1))
+        if number.isdigit() or number in NUMBER_WORDS:
+            value = int(number) if number.isdigit() else NUMBER_WORDS.index(number)
+            markers.setdefault((word, value), (i, j + 1))
     return markers
 
 
@@ -342,6 +491,9 @@ def align(groups, texts, heard, duration):
     for i in range(len(words) - 2):
         ngrams[tuple(vocabulary[i:i+3])].append(i)
     markers = announcer_matches(words)
+    generic_markers = {}
+    for (_, number), boundary in markers.items():
+        generic_markers.setdefault(number, boundary)
     result = []
     cursor = 0
     for group in groups:
@@ -357,8 +509,9 @@ def align(groups, texts, heard, duration):
                 end = min(duration, words[right - 1][2] + 0.35)
                 method = "matched" if score >= 0.81 else "review"
                 cursor = right
-        if start is None and group["id"] in markers:
-            marker_left, left = markers[group["id"]]
+        marker = markers.get(group["label"]) if "label" in group else generic_markers.get(group["id"])
+        if start is None and marker:
+            marker_left, left = marker
             right = min((item[0] for item in markers.values() if item[0] > left), default=len(words))
             if marker_left >= cursor and left + 1 < right:
                 # Locate a repeated opening within the announced passage when present.
