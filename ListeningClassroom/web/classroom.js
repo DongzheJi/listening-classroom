@@ -266,6 +266,7 @@ async function importLesson(event) {
   const title = $("title-field").value;
   const id = crypto.randomUUID().replaceAll("-", "");
   let review = false;
+  $("import-review-link").hidden = true;
   busy(importDialog, true);
   try {
     const inputs = {};
@@ -289,9 +290,13 @@ async function importLesson(event) {
     }
     if (!review) await loadLibrary();
     $("import-form").reset();
-    importProgress();
-    importDialog.close();
-    if (review) await openTeacher();
+    if (review) {
+      importProgress("新课件已保存为草稿，请前往教师后台校对。");
+      $("import-review-link").hidden = false;
+    } else {
+      importProgress();
+      importDialog.close();
+    }
   } catch (error) {
     importProgress(error.message, true);
   } finally {
@@ -472,6 +477,10 @@ for (const dialog of [importDialog, teacherDialog]) {
   });
 }
 $("import-form").addEventListener("submit", importLesson);
+$("import-review-link").addEventListener("click", () => {
+  importDialog.close();
+  openTeacher();
+});
 $("teacher-open").addEventListener("click", openTeacher);
 $("teacher-lesson").addEventListener("change", () => teacherWrite(() => loadTeacher($("teacher-lesson").value)));
 $("teacher-group").addEventListener("change", drawTeacherGroup);
