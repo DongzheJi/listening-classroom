@@ -10,5 +10,6 @@ __pycache__/
 /ListeningClassroom/runtime/python/
 /ListeningClassroom/runtime/ffmpeg/
 /ListeningClassroom/runtime/models/
+/ListeningClassroom/runtime/ocr/
 /ListeningClassroom/runtime/whisper/
 /ListeningClassroom/vendor/

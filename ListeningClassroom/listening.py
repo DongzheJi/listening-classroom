@@ -1,13 +1,14 @@
 """Read exam documents and locate each listening passage in time-coded speech."""
 
 import re
-import sys
 import unicodedata
 import zipfile
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from pathlib import Path
 from xml.etree import ElementTree as ET
+
+from pdf_documents import UNFORMATTED_SCAN, read_pdf
 
 ROOT = Path(__file__).resolve().parent
 DOC_TYPES = {".docx", ".pdf", ".txt"}
@@ -57,15 +58,7 @@ def read_document(path):
     if suffix == ".docx":
         return read_word(path)[0]
     if suffix == ".pdf":
-        sys.path.insert(0, str(ROOT / "vendor"))
-        try:
-            from pypdf import PdfReader
-        finally:
-            sys.path.pop(0)
-        text = "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
-        if len(text.strip()) < 10:
-            raise ValueError("PDF 没有可提取的文字。请先做 OCR，或使用 Word / TXT。")
-        return text
+        return read_pdf(path)[0]
     raw = path.read_bytes()
     for encoding in ("utf-8-sig", "gb18030"):
         try:
@@ -145,6 +138,8 @@ def parse_questions(text):
 def read_guide(path, numbers):
     if path.suffix.lower() == ".docx":
         text, bold = read_word(path, include_bold=True)
+    elif path.suffix.lower() == ".pdf":
+        text, bold = read_pdf(path)
     else:
         text, bold = read_document(path), None
     return parse_guide(text, numbers, bold)
@@ -161,8 +156,13 @@ def marked_line(line, bold, numbers):
             while end > cursor and not bold[end - 1] and line[end - 1] in ".!?,;:。！？":
                 end -= 1
             start = end
-            while start > cursor and (bold[start - 1] or line[start - 1].isspace()):
+            while start > cursor and (bold[start - 1] == 1 or line[start - 1].isspace()):
                 start -= 1
+            if UNFORMATTED_SCAN in bold[cursor:end]:
+                segment = line[cursor:end]
+                speaker = re.match(r"\s*[MWFB]\s*[:：]\s*", segment)
+                boundary = list(re.finditer(r"[.!?。！？][”’\"']?\s+", segment))
+                start = cursor + (boundary[-1].end() if boundary else (speaker.end() if speaker else 0))
             while start < end and line[start].isspace():
                 start += 1
             while end > start and line[end - 1].isspace():

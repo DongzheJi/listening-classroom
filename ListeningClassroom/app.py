@@ -204,7 +204,7 @@ def update_job(key, state, detail):
 def process(key, inputs, title):
     folder = DATA / key
     try:
-        update_job(key, "working", "正在读取试卷和答案解析…")
+        update_job(key, "working", "正在读取试卷和答案解析。扫描 PDF 会逐页识别，请稍候…")
         questions, groups = parse_questions(read_document(folder / inputs["paper"]["file"]))
         texts, answers, notes, evidence = read_guide(folder / inputs["guide"]["file"], set(map(int, questions)))
         for num, question in questions.items():

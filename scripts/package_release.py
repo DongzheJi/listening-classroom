@@ -11,12 +11,14 @@ sys.path.insert(0, str(APPLICATION))
 from app import render_offline_page
 
 APP_FILES = (
-    "Start.bat", "打开离线课堂.bat", "导入离线课件.bat", "使用说明.md", "app.py", "listening.py",
+    "Start.bat", "打开离线课堂.bat", "导入离线课件.bat", "使用说明.md", "app.py", "listening.py", "pdf_documents.py",
 )
 REQUIRED_RUNTIME = (
     "runtime/python/python.exe", "runtime/python/numpy/__init__.py",
     "runtime/ffmpeg/ffmpeg.exe", "runtime/models/ggml-tiny.en.bin",
     "runtime/whisper/whisper-cli.exe", "vendor/pypdf/__init__.py",
+    "runtime/ocr/tesseract.exe", "runtime/ocr/tessdata/eng.traineddata",
+    "runtime/ocr/tessdata/chi_sim.traineddata", "vendor/pypdfium2_raw/pdfium.dll",
 )
 
 

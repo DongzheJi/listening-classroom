@@ -1,16 +1,16 @@
 # 英语听力课堂
 
-Windows 10/11 x64 上运行的离线听力课件工具。导入录音、试卷和答案解析后，可以逐题播放、展示原文与解题标注，并调整音频切分区间。
+Windows 10/11 x64 上运行的离线听力课件工具。导入录音、试卷和答案解析后，可以逐题播放、展示原文与解题标注，并调整音频切分区间。试卷和答案解析都支持文字版 PDF 和扫描版 PDF。
 
 DongzheJi 发起这个项目，为方便担任高中英语教师的爱人备课和讲解听力试题。作者为 DongzheJi 和 Codex（OpenAI）。
 
 ## 下载 Windows 免安装版
 
-1. [下载完整运行包（约 130 MB）](https://github.com/DongzheJi/listening-classroom/releases/latest/download/listening-classroom-windows-x64.zip)。学校网络连接 GitHub 不稳定时，可以由一人提前下载，再把同一个 ZIP 通过 U 盘或校内渠道发给老师。
+1. [下载完整运行包](https://github.com/DongzheJi/listening-classroom/releases/latest/download/listening-classroom-windows-x64.zip)。学校网络连接 GitHub 不稳定时，可以由一人提前下载，再把同一个 ZIP 通过 U 盘或校内渠道发给老师。
 2. 右键 ZIP 选择「全部解压缩」，打开解压后的 `ListeningClassroom` 文件夹。
 3. 双击 `Start.bat`。如果 Windows 隐藏了文件后缀，文件名显示为 `Start`，类型为「Windows 批处理文件」。
 
-包内包含 Python、语音识别模型和音频工具。解压后的整个文件夹也可以复制到另一台 Windows 10/11 x64 电脑，启动和识别可离线完成。
+包内包含 Python、语音识别模型、扫描件 OCR 和音频工具。解压后的整个文件夹也可以复制到另一台 Windows 10/11 x64 电脑，启动和识别可离线完成。
 
 也可以在 Windows PowerShell 中下载到当前目录。
 
