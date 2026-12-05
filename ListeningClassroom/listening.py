@@ -13,7 +13,7 @@ from pdf_documents import UNFORMATTED_SCAN, read_pdf
 ROOT = Path(__file__).resolve().parent
 DOC_TYPES = {".docx", ".pdf", ".txt"}
 WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-QUESTION = re.compile(r"^\s*(\d{1,3})\s*[.．、)）]\s*(.*)")
+QUESTION = re.compile(r"^\s*(?:Questions?\s+|第\s*)?(\d{1,3})\s*(?:[.．、)）:：]|题\s*[.．、:：]?)\s*(.*)", re.I)
 CHOICE = re.compile(r"(?<![A-Za-z])([A-D])\s*[.．、)）]\s*")
 PASSAGE = re.compile(r"^\s*(?:Text|Passage|Recording|Dialogue|Conversation|Material|原文|材料|录音|对话)\s*(?:第\s*)?(\d{1,3})(?!\d)", re.I)
 RANGE = re.compile(r"听\s*第\s*(\d+)\s*段.*?回答\s*第?\s*([\d\s、，,至到～~—–-]+)\s*题")
@@ -161,19 +161,30 @@ def parse_questions(text):
                 next_passage += 1
             passage = next_passage
         groups.setdefault(passage, {"id": passage, "nums": []})["nums"].append(number)
+        if number in passage_by_number:
+            groups[passage]["paper_range"] = True
         if passage in section_labels:
             groups[passage]["label"] = section_labels[passage]
         output[str(number)] = {"prompt": prompt, "options": choices, "group": passage}
     return output, list(groups.values())
 
 
-def read_guide(path, numbers, groups=(), prompts=None, progress=None):
+def read_guide(path, numbers, groups=(), prompts=None, progress=None, candidate_reader=None):
     if path.suffix.lower() == ".docx":
         text, bold = read_word(path, include_bold=True)
     elif path.suffix.lower() == ".pdf":
         text, bold = read_pdf(path, progress=progress)
     else:
         text, bold = read_document(path), None
+    if candidate_reader is not None:
+        candidate_reader(text, bold, numbers)
+    if prompts is not None:
+        unlabelled_prompts = defaultdict(set)
+        for line in listening_lines(text):
+            match = GUIDE_QUESTION.match(line)
+            if match and int(match[1]) in numbers and "?" in match[2]:
+                unlabelled_prompts[match[1]].add(match[2].split("?", 1)[0].strip() + "?")
+        prompts.update((num, next(iter(values))) for num, values in unlabelled_prompts.items() if len(values) == 1)
     sequential = parse_guide(text, numbers, bold)
     if not any(group.get("label") for group in groups):
         return sequential

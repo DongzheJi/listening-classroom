@@ -16,7 +16,10 @@
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         <span>英语听力课堂<small>Listening Classroom</small></span>
       </a>
-      <button class="button light" id="import-open" type="button"><span aria-hidden="true">＋</span> 导入新课件</button>
+      <div class="header-actions">
+        <button class="button light" id="teacher-open" type="button" aria-haspopup="dialog">教师后台</button>
+        <button class="button light" id="import-open" type="button"><span aria-hidden="true">＋</span> 导入新课件</button>
+      </div>
     </div>
   </header>
 
@@ -37,12 +40,10 @@
         </div>
         <label class="lesson-picker"><span>切换课件</span><select id="lesson-select"></select></label>
       </div>
-      <p id="warning" role="status" class="warning" hidden></p>
       <div class="class-grid">
         <aside class="card navigator" aria-label="小题导航">
           <div class="nav-heading"><h2>小题导航</h2><span id="nav-count"></span></div>
           <div id="nav-groups"></div>
-          <div class="nav-footer"><span class="status-dot"></span> 当前小题 <span class="review-dot"></span> 待校对</div>
         </aside>
 
         <div class="right-col">
@@ -67,7 +68,6 @@
           <section class="card player" aria-labelledby="player-title">
             <div class="player-heading">
               <div><h2 id="player-title">片段播放</h2><p id="clip-summary"></p></div>
-              <button id="trim-open" class="button subtle trim-button">微调片段</button>
             </div>
             <audio id="clip" preload="metadata"></audio>
             <div class="play-row">
@@ -102,23 +102,40 @@
       <div class="upload-fields">
         <label class="file-field"><span>听力音频 <small>MP3、WAV、M4A 等</small></span><input type="file" name="audio" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.wma,.mp4,.webm" required></label>
         <label class="file-field"><span>原试卷 <small>DOCX、PDF（含扫描件）、TXT</small></span><input type="file" name="paper" accept=".docx,.pdf,.txt" required></label>
-        <label class="file-field"><span>答案解析 <small>建议含按段编号的听力原文</small></span><input type="file" name="guide" accept=".docx,.pdf,.txt" required></label>
+        <label class="file-field"><span>答案解析 <small>建议含听力原文</small></span><input type="file" name="guide" accept=".docx,.pdf,.txt" required></label>
       </div>
       <p id="import-status" class="form-status" role="status" aria-live="polite" hidden></p>
       <div class="dialog-actions"><button class="button primary" id="import-submit" type="submit">开始解析并切分</button></div>
     </form>
   </dialog>
 
-  <dialog id="trim-dialog" aria-labelledby="trim-title">
+  <dialog id="teacher-dialog" aria-labelledby="teacher-title">
     <form id="trim-form">
-      <div class="dialog-heading"><div><h2 id="trim-title">微调片段</h2><p id="trim-subtitle"></p></div><button type="button" class="button icon-btn close-dialog" aria-label="关闭">×</button></div>
-      <div class="trim-source"><label for="source">听力原录音</label><audio id="source" controls preload="metadata"></audio></div>
-      <div class="trim-fields">
-        <label class="form-field"><span>起点 <small>秒</small></span><input id="trim-a" type="number" min="0" step="0.01" required><button id="mark-a" type="button" class="button subtle">使用当前播放位置</button></label>
-        <label class="form-field"><span>终点 <small>秒</small></span><input id="trim-b" type="number" min="0" step="0.01" required><button id="mark-b" type="button" class="button subtle">使用当前播放位置</button></label>
+      <div class="dialog-heading"><div><h2 id="teacher-title">教师后台</h2><p id="teacher-summary"></p></div><button type="button" class="button icon-btn close-dialog" aria-label="关闭">×</button></div>
+      <p id="teacher-status" class="form-status" role="status" hidden></p>
+      <div id="teacher-workspace" hidden>
+        <div class="review-controls">
+          <label class="form-field"><span>课件</span><select id="teacher-lesson"></select></label>
+          <label class="form-field"><span>录音片段</span><select id="teacher-group"></select></label>
+        </div>
+        <p id="teacher-warning" class="warning" hidden></p>
+        <p id="trim-subtitle" class="form-status" role="status" hidden></p>
+        <details class="review-reference"><summary>核对题目和原文</summary><p id="teacher-questions"></p><p id="teacher-transcript" lang="en"></p><div><a id="teacher-paper" target="_blank" rel="noopener">原试卷</a> · <a id="teacher-guide" target="_blank" rel="noopener">答案解析</a></div></details>
+        <div class="trim-source"><label for="source">完整录音</label><audio id="source" controls preload="metadata"></audio></div>
+        <div class="trim-fields">
+          <label class="form-field"><span>起点 <small>秒</small></span><input id="trim-a" type="number" min="0" step="0.01"><button id="mark-a" type="button" class="button subtle">使用当前播放位置</button></label>
+          <label class="form-field"><span>终点 <small>秒</small></span><input id="trim-b" type="number" min="0" step="0.01"><button id="mark-b" type="button" class="button subtle">使用当前播放位置</button></label>
+        </div>
+        <div class="dialog-actions"><button class="button subtle" type="button" id="preview">试听区间</button><button class="button primary" id="trim-save" type="submit">保存此段</button></div>
+        <details class="review-regroup"><summary>调整小题归属</summary>
+          <div class="review-controls">
+            <label class="form-field"><span>小题</span><select id="regroup-question"></select></label>
+            <label class="form-field"><span>移动到</span><select id="regroup-target"></select></label>
+          </div>
+          <button class="button subtle" id="regroup-save" type="button">保存小题归属</button>
+        </details>
       </div>
-      <p id="trim-status" class="form-status" role="status" hidden></p>
-      <div class="dialog-actions"><button class="button subtle" type="button" id="preview">试听区间</button><button class="button primary" id="trim-save" type="submit">保存片段</button></div>
+      <div class="dialog-actions teacher-footer"><button class="button subtle" id="teacher-close" type="button">保存并关闭</button><button class="button primary" id="teacher-publish" type="button" hidden>保存并使用</button></div>
     </form>
   </dialog>
 </body>

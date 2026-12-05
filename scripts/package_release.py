@@ -12,6 +12,7 @@ from app import render_offline_page
 
 APP_FILES = (
     "Start.bat", "打开离线课堂.bat", "导入离线课件.bat", "使用说明.md", "app.py", "listening.py", "pdf_documents.py",
+    "import_review.py",
 )
 REQUIRED_RUNTIME = (
     "runtime/python/python.exe", "runtime/python/numpy/__init__.py",

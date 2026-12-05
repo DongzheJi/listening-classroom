@@ -26,7 +26,8 @@ from zipfile import BadZipFile
 import numpy as np
 from numpy._core import _multiarray_umath
 
-from listening import ROOT, DOC_TYPES, align, attach_evidence, parse_questions, read_document, read_guide
+from listening import ROOT, DOC_TYPES, attach_evidence, parse_questions, read_document, read_guide
+from import_review import reconcile, regroup, transcript_candidates
 
 WEB = ROOT / "web"
 RUNTIME = ROOT / "runtime"
@@ -206,10 +207,11 @@ def process(key, inputs, title):
     try:
         update_job(key, "working", "正在读取试卷和答案解析。扫描 PDF 会逐页识别，请稍候…")
         questions, groups = parse_questions(read_document(folder / inputs["paper"]["file"]))
-        prompts = {}
+        prompts, candidates = {}, []
         texts, answers, notes, evidence = read_guide(
             folder / inputs["guide"]["file"], set(map(int, questions)), groups, prompts,
             progress=lambda page, total: update_job(key, "working", f"正在识别扫描版答案解析，第 {page}/{total} 页…"),
+            candidate_reader=lambda *args: candidates.extend(transcript_candidates(*args)),
         )
         for num, question in questions.items():
             question.update(answer=answers.get(int(num), ""), explanation=notes.get(int(num), ""))
@@ -230,12 +232,10 @@ def process(key, inputs, title):
         update_job(key, "working", "正在本机识别英语并匹配原文，长录音可能需要几分钟…")
         try:
             heard = recognition(folder)
-        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
-            raise RuntimeError(f"语音识别失败，原课件仍可使用。{error}") from error
-        points = align(groups, texts, heard, duration)
-        if not any(item["start"] is not None for item in points):
-            raise ValueError("新课件没有匹配到可播放的音频片段，原课件仍可使用。")
-        attach_evidence(points, texts, evidence)
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+            heard = []
+            warnings.append("语音识别未完成。可以试听原录音并手动设置片段。")
+        points = reconcile(questions, groups, texts, evidence, candidates, heard, duration)
         if heard:
             refine(points, silence_ranges(folder), duration, audio_envelope(folder / "speech.wav"))
         update_job(key, "working", "正在生成逐段播放音频…")
@@ -246,8 +246,12 @@ def process(key, inputs, title):
                   "groups": points, "warnings": warnings,
                   "docs": {part: inputs[part] for part in ("paper", "guide")}}
         (folder / inputs["audio"]["file"]).unlink(missing_ok=True)
-        activate_lesson(folder, lesson)
-        update_job(key, "ready", "导入完成")
+        if any(item["method"] in {"review", "manual"} for item in points):
+            stage_lesson(folder, lesson)
+            update_job(key, "review", "已保存草稿，请在教师后台试听校对。")
+        else:
+            activate_lesson(folder, lesson)
+            update_job(key, "ready", "导入完成")
     except (ValueError, RuntimeError, OSError, KeyError, subprocess.TimeoutExpired) as error:
         update_job(key, "error", str(error)[:650] or "导入失败，请检查文件。")
     except Exception as error:
@@ -259,7 +263,10 @@ def process(key, inputs, title):
 
 def load_lesson(key, include_evidence=True):
     folder = DATA / key
-    lesson = json.loads((folder / "lesson.json").read_text(encoding="utf-8"))
+    path = folder / "lesson.json"
+    if not path.is_file() and key == pending_lesson():
+        path = folder / "draft.json"
+    lesson = json.loads(path.read_text(encoding="utf-8"))
     if include_evidence and any("evidence" not in group for group in lesson["groups"]):
         # Older lessons already store the answer document. Recover annotations without recutting audio.
         guide = folder / "guide.docx"
@@ -271,6 +278,57 @@ def load_lesson(key, include_evidence=True):
             if evidence:
                 attach_evidence(lesson["groups"], texts, evidence)
     return lesson
+
+
+def pending_lesson():
+    try:
+        key = (DATA / "pending.txt").read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    if re.fullmatch(KEY, key) and (DATA / key / "draft.json").is_file():
+        return key
+    return None
+
+
+def stage_lesson(folder, lesson):
+    with lesson_publish_lock():
+        previous = pending_lesson()
+        lesson["draft"] = True
+        write_atomic(folder / "draft.json", json.dumps(lesson, ensure_ascii=False, indent=2))
+        write_atomic(DATA / "pending.txt", lesson["id"])
+        if previous and previous != lesson["id"]:
+            remove_draft(previous)
+
+
+def remove_draft(key):
+    folder = DATA / key
+    if folder.resolve() == DATA.resolve() / key and (folder / "draft.json").is_file() and not (folder / "lesson.json").is_file():
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def accessible_lesson(key):
+    return key in (current_lesson(), pending_lesson())
+
+
+def publish_draft(key):
+    with lesson_publish_lock():
+        if key != pending_lesson():
+            raise ValueError("草稿已被替换，请重新打开教师后台。")
+        lesson = load_lesson(key)
+        if any(item["method"] in {"review", "manual"} or item["start"] is None for item in lesson["groups"]):
+            raise ValueError("请先试听确认或设置所有待校对的片段。")
+        lesson.pop("draft", None)
+        publish_lesson(DATA / key, lesson)
+        return lesson
+
+
+def save_edits(lesson):
+    folder = DATA / lesson["id"]
+    if lesson.get("draft"):
+        write_atomic(folder / "draft.json", json.dumps(lesson, ensure_ascii=False, indent=2))
+    else:
+        save_lesson(folder, lesson)
+        write_offline_page()
 
 
 def current_lesson():
@@ -319,21 +377,30 @@ def remove_previous_lessons(key):
 
 def activate_lesson(folder, lesson):
     with lesson_publish_lock():
-        save_lesson(folder, lesson)
-        try:
-            write_atomic(DATA / "current.txt", lesson["id"])
-        except OSError:
-            (folder / "lesson.json").unlink(missing_ok=True)
-            raise
+        publish_lesson(folder, lesson)
 
-        if not remove_previous_lessons(lesson["id"]):
-            lesson["warnings"].append("有旧课件文件仍被占用，请关闭旧课件页面后重新打开程序。")
-        try:
-            write_offline_page()
-        except OSError:
-            lesson["warnings"].append("离线网页尚未更新，请运行「打开离线课堂.bat」。")
-        if lesson["warnings"]:
-            save_lesson(folder, lesson)
+
+def publish_lesson(folder, lesson):
+    previous = pending_lesson()
+    save_lesson(folder, lesson)
+    try:
+        write_atomic(DATA / "current.txt", lesson["id"])
+    except OSError:
+        (folder / "lesson.json").unlink(missing_ok=True)
+        raise
+    (DATA / "pending.txt").unlink(missing_ok=True)
+    if previous == lesson["id"]:
+        (folder / "draft.json").unlink(missing_ok=True)
+    elif previous:
+        remove_draft(previous)
+    if not remove_previous_lessons(lesson["id"]):
+        lesson["warnings"].append("有旧课件文件仍被占用，请关闭旧课件页面后重新打开程序。")
+    try:
+        write_offline_page()
+    except OSError:
+        lesson["warnings"].append("离线网页尚未更新，请运行「打开离线课堂.bat」。")
+    if lesson["warnings"]:
+        save_lesson(folder, lesson)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -428,21 +495,23 @@ class Handler(BaseHTTPRequestHandler):
             key = current_lesson()
             lesson = load_lesson(key, include_evidence=False) if key else None
             self.reply([{"id": key, "title": lesson["title"], "count": len(lesson["questions"])}] if lesson else [])
+        elif path == "/api/teacher":
+            self.reply({"draft": pending_lesson(), "current": current_lesson()})
         elif match := re.fullmatch(f"/api/jobs/({KEY})", path):
             key = match[1]
             with LOCK:
                 job = JOBS.get(key)
             self.reply(job or {"error": "任务不存在。"}, 200 if job else 404)
         elif match := re.fullmatch(f"/api/lessons/({KEY})", path):
-            if match[1] != current_lesson():
+            if not accessible_lesson(match[1]):
                 raise FileNotFoundError
             self.reply(load_lesson(match[1]))
         elif match := re.fullmatch(f"/media/({KEY})/(source\\.mp3|clip-\\d+\\.mp3)", path):
-            if match[1] != current_lesson():
+            if not accessible_lesson(match[1]):
                 raise FileNotFoundError
             self.serve_file(DATA / match[1] / match[2])
         elif match := re.fullmatch(f"/documents/({KEY})/(paper|guide)", path):
-            if match[1] != current_lesson():
+            if not accessible_lesson(match[1]):
                 raise FileNotFoundError
             lesson = load_lesson(match[1])
             self.serve_file(DATA / match[1] / lesson["docs"][match[2]]["file"], download=True)
@@ -516,6 +585,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.submit(match[1], payload)
             elif match := re.fullmatch(f"/api/lessons/({KEY})/trim/(\\d+)", path):
                 self.trim(match[1], int(match[2]), payload)
+            elif match := re.fullmatch(f"/api/lessons/({KEY})/regroup", path):
+                self.move_question(match[1], payload)
+            elif match := re.fullmatch(f"/api/lessons/({KEY})/publish", path):
+                self.reply(publish_draft(match[1]))
             else:
                 self.reply({"error": "该操作不存在。"}, 404)
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
@@ -541,20 +614,39 @@ class Handler(BaseHTTPRequestHandler):
 
     def trim(self, key, passage, payload):
         folder = DATA / key
-        start, end = round(float(payload["start"]), 2), round(float(payload["end"]), 2)
-        with LOCK:
-            if key != current_lesson():
+        with lesson_publish_lock():
+            if not accessible_lesson(key):
                 raise ValueError("该课件已被替换，请刷新课堂。")
             lesson = load_lesson(key)
             item = next((group for group in lesson["groups"] if group["id"] == passage), None)
-            if item is None or not (math.isfinite(start) and math.isfinite(end) and
-                                    0 <= start < end <= lesson["duration"] + 0.005 and end - start >= 0.49):
+            if item is None:
+                raise ValueError("找不到录音片段。")
+            start, end = round(float(payload["start"]), 2), round(float(payload["end"]), 2)
+            if not (math.isfinite(start) and math.isfinite(end) and
+                    0 <= start < end <= lesson["duration"] + 0.005 and end - start >= 0.49):
                 raise ValueError("请填写有效的起止时间，片段至少 0.5 秒。")
-            temp = f"trim-{passage}.mp3"
-            mp3(folder, "source.mp3", temp, start, end)
-            (folder / temp).replace(folder / f"clip-{passage}.mp3")
+            target = folder / f"clip-{passage}.mp3"
+            if (start, end) != (item["start"], item["end"]) or not target.is_file():
+                temp = f"trim-{passage}.mp3"
+                mp3(folder, "source.mp3", temp, start, end)
+                (folder / temp).replace(target)
+                if not item.get("official"):
+                    item["transcript"] = ""
             item.update(start=start, end=end, method="edited")
-            save_lesson(folder, lesson)
+            item.pop("review_reason", None)
+            save_edits(lesson)
+        self.reply(lesson)
+
+    def move_question(self, key, payload):
+        number, target = payload["question"], payload["target"]
+        if type(number) is not int or (target is not None and type(target) is not int):
+            raise ValueError("请选择小题和录音片段。")
+        with lesson_publish_lock():
+            if not accessible_lesson(key):
+                raise ValueError("该课件已被替换，请刷新课堂。")
+            lesson = load_lesson(key)
+            regroup(lesson, number, target)
+            save_edits(lesson)
         self.reply(lesson)
 
 
@@ -621,6 +713,9 @@ def import_offline(files):
         shutil.copyfile(filename, folder / inputs[part]["file"])
     print("正在本机识别并切分录音，长录音可能需要几分钟…", flush=True)
     process(key, inputs, Path(files[1]).stem)
+    if JOBS[key]["state"] == "review":
+        print("新课件已保存为草稿。请双击 Start.bat，打开「教师后台」试听校对。", flush=True)
+        return "review"
     if JOBS[key]["state"] != "ready":
         raise RuntimeError(JOBS[key]["detail"])
     print(f"已导入 {Path(files[1]).stem}", flush=True)
@@ -671,7 +766,8 @@ def main():
                 return
             if len(files) != 3:
                 parser.error("--import-offline 需要依次提供音频、试卷和答案解析。")
-            import_offline(files)
+            if import_offline(files) == "review":
+                return
         write_offline_page()
         if not args.no_browser:
             os.startfile(OFFLINE_PAGE)

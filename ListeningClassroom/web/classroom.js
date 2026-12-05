@@ -4,10 +4,11 @@ const $ = (id) => document.getElementById(id);
 const clip = $("clip");
 const source = $("source");
 const importDialog = $("import-dialog");
-const trimDialog = $("trim-dialog");
+const teacherDialog = $("teacher-dialog");
 const offlineData = $("offline-lessons");
 const offlineLessons = offlineData ? JSON.parse(offlineData.textContent) : null;
 const state = { lesson: null, question: null, group: null, seek: false, previewEnd: null };
+const teacher = { lesson: null, group: null };
 const LOCAL = { "X-Listening-Classroom": "1" };
 const labels = { audio: "听力音频", paper: "原试卷", guide: "答案解析" };
 
@@ -52,7 +53,7 @@ function needsReview(group) {
 }
 
 function questionNumbers() {
-  return state.lesson.groups.flatMap((item) => item.nums);
+  return Object.keys(state.lesson.questions).map(Number).sort((a, b) => a - b);
 }
 
 function drawNavigation() {
@@ -66,8 +67,7 @@ function drawNavigation() {
       const button = make("button", "question-number", number);
       button.type = "button";
       button.dataset.num = number;
-      button.setAttribute("aria-label", `第 ${number} 题${needsReview(group) ? "，音频待校对" : ""}`);
-      button.classList.toggle("needs-review", needsReview(group));
+      button.setAttribute("aria-label", `第 ${number} 题`);
       buttons.append(button);
     }
     row.append(label, buttons);
@@ -101,7 +101,9 @@ function drawTranscript(group, questionNumber) {
   const characters = Array.from(group.transcript);
   const output = document.createDocumentFragment();
   let cursor = 0;
-  for (const { start, end, questions } of group.evidence || []) {
+  for (const { start, end, questions: markedQuestions } of group.evidence || []) {
+    const questions = markedQuestions.filter((number) => group.nums.includes(number));
+    if (!questions.length) continue;
     if (start < cursor || end <= start || end > characters.length) continue;
     output.append(characters.slice(cursor, start).join(""));
     const current = questions.includes(questionNumber);
@@ -129,6 +131,7 @@ function selectQuestion(number, focus = false) {
   $("group-label").textContent = group.nums.length === 1
     ? `第 ${group.id} 段录音` : `第 ${group.id} 段录音 · ${group.nums.join("、")} 题共用`;
   $("question-prompt").textContent = item.prompt || `第 ${number} 题`;
+  $("question-prompt").title = item.prompt_source === "audio" ? "根据录音识别的题干" : "";
   const options = item.options.map((text) => {
     const li = make("li", "option", "");
     li.dataset.key = text[0];
@@ -175,10 +178,8 @@ function loadClip() {
     clip.load();
   }
   for (const id of ["play", "replay", "seek", "speed"]) $(id).disabled = !available;
-  $("trim-open").textContent = available ? "微调片段" : "设置片段";
   $("clip-summary").textContent = available
-    ? `${clock(group.start)} – ${clock(group.end)} · ${({ matched: "自动匹配", review: "待校对", edited: "已校对" })[group.method]}`
-    : offlineLessons ? "这段录音尚未设置播放区间。" : "尚未定位。打开完整录音，设置这一段的起止时间。";
+    ? `${clock(group.start)} – ${clock(group.end)}` : "这道题暂无可播放片段。";
   $("seek").value = 0;
   $("elapsed").textContent = "00:00";
   $("duration").textContent = clock(available ? group.end - group.start : 0);
@@ -225,14 +226,13 @@ async function openLesson(id, position) {
   $("lesson-select").value = id;
   $("lesson-name").textContent = lesson.title;
   $("lesson-stats").textContent = `${Object.keys(lesson.questions).length} 道小题 · ${lesson.groups.length} 段录音 · 原录音 ${clock(lesson.duration)}`;
-  status($("warning"), lesson.warnings.join(" "));
   for (const part of ["paper", "guide"]) {
     const link = $(part + "-link");
     link.href = offlineLessons ? `lessons/${id}/${lesson.docs[part].file}` : `/documents/${id}/${part}`;
     link.title = lesson.docs[part].name;
   }
   drawNavigation();
-  selectQuestion(position || questionNumbers()[0]);
+  selectQuestion(lesson.questions[position] ? position : questionNumbers()[0]);
 }
 
 async function loadLibrary() {
@@ -257,7 +257,7 @@ function importProgress(text, error = false) {
 
 function busy(dialog, disabled) {
   dialog.dataset.busy = String(disabled);
-  for (const element of dialog.querySelectorAll("input, button")) element.disabled = disabled;
+  for (const element of dialog.querySelectorAll("input, select, button")) element.disabled = disabled;
 }
 
 async function importLesson(event) {
@@ -265,6 +265,7 @@ async function importLesson(event) {
   const values = new FormData(event.currentTarget);
   const title = $("title-field").value;
   const id = crypto.randomUUID().replaceAll("-", "");
+  let review = false;
   busy(importDialog, true);
   try {
     const inputs = {};
@@ -279,14 +280,18 @@ async function importLesson(event) {
     for (;;) {
       const job = await api(`/api/jobs/${id}`);
       if (job.state === "error") throw new Error(job.detail);
-      if (job.state === "ready") break;
+      if (job.state === "ready" || job.state === "review") {
+        review = job.state === "review";
+        break;
+      }
       importProgress(job.detail);
       await new Promise((resolve) => setTimeout(resolve, 900));
     }
-    await loadLibrary();
+    if (!review) await loadLibrary();
     $("import-form").reset();
     importProgress();
     importDialog.close();
+    if (review) await openTeacher();
   } catch (error) {
     importProgress(error.message, true);
   } finally {
@@ -294,25 +299,83 @@ async function importLesson(event) {
   }
 }
 
-function openTrim() {
-  clip.pause();
+function option(label, value) {
+  const item = make("option", "", label);
+  item.value = value;
+  return item;
+}
+
+function groupName(group) {
+  return `第 ${group.nums.join("、")} 题${needsReview(group) ? "（待校对）" : ""}`;
+}
+
+function teacherActions() {
+  if (!teacher.lesson) return;
+  const remaining = teacher.lesson.groups.filter(needsReview).length;
+  $("teacher-summary").textContent = remaining ? `${remaining} 段需要试听确认` : "所有片段均已就绪";
+  $("teacher-publish").hidden = !teacher.lesson.draft;
+  $("teacher-publish").disabled = remaining !== 0;
+}
+
+function drawTeacher(groupId) {
+  const { lesson } = teacher;
+  const groups = [...lesson.groups].sort((a, b) => Number(needsReview(b)) - Number(needsReview(a)) || a.nums[0] - b.nums[0]);
+  $("teacher-group").replaceChildren(...groups.map((group) => option(groupName(group), group.id)));
+  $("teacher-group").value = groups.some((group) => group.id === groupId) ? groupId : groups[0].id;
+  status($("teacher-warning"), lesson.warnings.join(" "));
+  for (const part of ["paper", "guide"]) $("teacher-" + part).href = `/documents/${lesson.id}/${part}`;
+  teacherActions();
+  drawTeacherGroup();
+}
+
+function drawTeacherGroup() {
+  teacher.group = teacher.lesson.groups.find((item) => item.id === Number($("teacher-group").value));
+  const { group, lesson } = teacher;
+  source.pause();
   state.previewEnd = null;
-  const { group, lesson } = state;
-  $("trim-subtitle").textContent = `第 ${group.id} 段 · 应用于第 ${group.nums.join("、")} 题`;
+  status($("trim-subtitle"), group.review_reason || (needsReview(group) ? "请试听确认这段录音对应所选小题。" : ""));
+  $("teacher-questions").textContent = group.nums.map((n) => `${n}. ${lesson.questions[n].prompt || "原试卷仅提供选项"}`).join("\n");
+  $("teacher-transcript").textContent = group.transcript || "暂无可对照的原文。";
+  $("regroup-question").replaceChildren(...group.nums.map((n) => option(`第 ${n} 题`, n)));
+  const targets = lesson.groups.filter((item) => item.id !== group.id).map((item) => option(groupName(item), item.id));
+  if (group.nums.length > 1) targets.push(option("单独设置一段录音", "new"));
+  $("regroup-target").replaceChildren(option("选择录音片段", ""), ...targets);
   $("trim-a").max = $("trim-b").max = Math.ceil(lesson.duration * 100) / 100;
   $("trim-a").value = group.start ?? "";
   $("trim-b").value = group.end ?? "";
-  source.src = mediaUrl("source");
-  status($("trim-status"));
-  trimDialog.showModal();
-  source.addEventListener("loadedmetadata", () => { source.currentTime = group.start ?? 0; }, { once: true });
+  const url = `/media/${lesson.id}/source.mp3`;
+  if (source.getAttribute("src") !== url) source.src = url;
+  if (source.readyState >= 1) source.currentTime = group.start ?? 0;
+}
+
+async function loadTeacher(id) {
+  teacher.lesson = await api(`/api/lessons/${id}`);
+  $("teacher-workspace").hidden = false;
+  drawTeacher();
+}
+
+async function openTeacher() {
+  clip.pause();
+  teacher.lesson = teacher.group = null;
+  $("teacher-workspace").hidden = $("teacher-publish").hidden = true;
+  $("teacher-summary").textContent = "";
+  status($("teacher-status"));
+  teacherDialog.showModal();
+  try {
+    const { draft, current } = await api("/api/teacher");
+    $("teacher-lesson").replaceChildren(...[draft && option("待校对的草稿", draft), current && option("当前课堂课件", current)].filter(Boolean));
+    if (draft || current) await loadTeacher(draft || current);
+    else status($("teacher-status"), "导入课件后，可以在这里校对录音。");
+  } catch (error) {
+    status($("teacher-status"), error.message, true);
+  }
 }
 
 function trimValues() {
   const start = $("trim-a").valueAsNumber;
   const end = $("trim-b").valueAsNumber;
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end - start < 0.49 ||
-      end > state.lesson.duration + 0.005) {
+      end > teacher.lesson.duration + 0.005) {
     throw new Error("填写有效的起止秒数，片段至少 0.5 秒。");
   }
   return { start, end };
@@ -324,29 +387,36 @@ async function previewTrim() {
     source.currentTime = start;
     state.previewEnd = end;
     await source.play();
-    status($("trim-status"));
+    status($("teacher-status"));
   } catch (error) {
-    status($("trim-status"), error.message, true);
+    status($("teacher-status"), error.message, true);
   }
 }
 
-async function saveTrim(event) {
-  event.preventDefault();
+async function teacherWrite(action) {
   try {
-    const values = trimValues();
-    busy(trimDialog, true);
+    busy(teacherDialog, true);
     source.pause();
-    const { lesson, question, group } = state;
-    const updated = await post(`/api/lessons/${lesson.id}/trim/${group.id}`, values);
-    state.lesson = updated;
-    drawNavigation();
-    selectQuestion(question);
-    trimDialog.close();
+    status($("teacher-status"));
+    await action();
   } catch (error) {
-    status($("trim-status"), error.message, true);
+    status($("teacher-status"), error.message, true);
   } finally {
-    busy(trimDialog, false);
+    busy(teacherDialog, false);
+    teacherActions();
   }
+}
+
+async function saveTeacherGroup() {
+  const { lesson, group } = teacher;
+  teacher.lesson = await post(`/api/lessons/${lesson.id}/trim/${group.id}`, trimValues());
+  drawTeacher(lesson.draft ? undefined : group.id);
+  if (!lesson.draft && state.lesson?.id === lesson.id) await openLesson(lesson.id, state.question);
+}
+
+function changedTimes() {
+  const { group } = teacher;
+  return group && ["a", "b"].some((name, i) => $("trim-" + name).value !== String((i === 0 ? group.start : group.end) ?? ""));
 }
 
 function moveQuestion(offset) {
@@ -395,15 +465,45 @@ $("lesson-select").addEventListener("change", async (event) => {
 for (const id of ["import-open", "empty-import"]) {
   $(id).addEventListener("click", () => { clip.pause(); importDialog.showModal(); });
 }
-for (const dialog of [importDialog, trimDialog]) {
+for (const dialog of [importDialog, teacherDialog]) {
   dialog.querySelector(".close-dialog").addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => {
     if (dialog.dataset.busy === "true") event.preventDefault();
   });
 }
 $("import-form").addEventListener("submit", importLesson);
-$("trim-open").addEventListener("click", openTrim);
-$("trim-form").addEventListener("submit", saveTrim);
+$("teacher-open").addEventListener("click", openTeacher);
+$("teacher-lesson").addEventListener("change", () => teacherWrite(() => loadTeacher($("teacher-lesson").value)));
+$("teacher-group").addEventListener("change", drawTeacherGroup);
+$("trim-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!teacher.group) return;
+  teacherWrite(async () => {
+    await saveTeacherGroup();
+    if (!teacher.lesson.draft) teacherDialog.close();
+    else status($("teacher-status"), "已保存这段录音。");
+  });
+});
+$("teacher-close").addEventListener("click", () => teacherWrite(async () => {
+  if (changedTimes()) await saveTeacherGroup();
+  teacherDialog.close();
+}));
+$("teacher-publish").addEventListener("click", () => teacherWrite(async () => {
+  if (changedTimes()) await saveTeacherGroup();
+  await post(`/api/lessons/${teacher.lesson.id}/publish`, {});
+  teacherDialog.close();
+  await loadLibrary();
+}));
+$("regroup-save").addEventListener("click", () => teacherWrite(async () => {
+  const { lesson } = teacher;
+  const question = Number($("regroup-question").value);
+  const value = $("regroup-target").value;
+  if (!value) throw new Error("请选择要移动到的录音片段。");
+  teacher.lesson = await post(`/api/lessons/${lesson.id}/regroup`, { question, target: value === "new" ? null : Number(value) });
+  drawTeacher(teacher.lesson.questions[question].group);
+  if (!lesson.draft && state.lesson?.id === lesson.id) await openLesson(lesson.id, state.question);
+  status($("teacher-status"), "已保存小题归属。");
+}));
 $("preview").addEventListener("click", previewTrim);
 for (const name of ["a", "b"]) {
   $("mark-" + name).addEventListener("click", () => {
@@ -416,7 +516,8 @@ source.addEventListener("timeupdate", () => {
     state.previewEnd = null;
   }
 });
-trimDialog.addEventListener("close", () => {
+source.addEventListener("loadedmetadata", () => { source.currentTime = teacher.group?.start ?? 0; });
+teacherDialog.addEventListener("close", () => {
   state.previewEnd = null;
   source.pause();
   source.removeAttribute("src");
@@ -426,7 +527,7 @@ trimDialog.addEventListener("close", () => {
 (async function start() {
   try {
     if (offlineLessons) {
-      for (const id of ["import-open", "trim-open"]) $(id).hidden = true;
+      for (const id of ["import-open", "teacher-open"]) $(id).hidden = true;
       $("offline-status").hidden = false;
     }
     await loadLibrary();
