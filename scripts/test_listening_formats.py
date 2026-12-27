@@ -11,6 +11,21 @@ from pdf_documents import UNFORMATTED_SCAN
 
 
 class ListeningFormatsTest(unittest.TestCase):
+    def test_joined_pdf_lines_and_transcript_after_writing(self):
+        from listening import parse_guide
+        paper = ("1. Where?\nA. Here. B. There. C. Home. 2. When?\n"
+                 "A. Now. B. Later. C. Never. 听第3段材料，回答第3至4题。\n"
+                 "3. Why?\nA. A B. B C. C 4. Who?\nA. Me B. You C. Us\n第 2 页 共 6 页")
+        questions, groups = parse_questions(paper)
+        self.assertEqual([g["nums"] for g in groups], [[1], [2], [3, 4]])
+        self.assertEqual(questions["2"]["options"][-1], "C. Never.")
+        self.assertEqual(questions["4"]["options"][-1], "C. Us")
+        guide = ("第一部分 听力\n1-4 ABCB\n第二部分 阅读理解\n1. D\n"
+                 "The end. 【听力原文】\nText 1\nW: Go back home. Text 2\nM: Come now.")
+        texts, answers, _, _ = parse_guide(guide, {1, 2, 3, 4})
+        self.assertEqual(texts, {1: "W: Go back home.", 2: "M: Come now."})
+        self.assertEqual(answers[1], "A")
+
     def test_english_sections_with_restarted_labels_and_scan_annotations(self):
         paper = """Part I Writing (30 minutes)
 Part II Listening Comprehension (30 minutes)

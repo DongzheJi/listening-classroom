@@ -94,12 +94,21 @@ def listening_section(lines):
 
 
 def parse_questions(text):
+    # PDF text layers sometimes join the next instruction or question to the last option.
+    text = re.sub(r"(?m)^[ \t]*第\s*\d+\s*页\s*共\s*\d+\s*页[ \t]*$", "", text)
+    text = re.sub(r"[ \t]+(?=听\s*第\s*\d+\s*段|第[一二三四五]节\s*听)", "\n", text)
     questions = {}
     blocks = {}
     labels = {}
     sequence = Counter()
     current = None
+    lines = []
     for line in listening_lines(text):
+        if re.search(r"(?<![a-zA-Z])[BCD][.．、)）]", line):
+            lines.extend(re.split(r"[ \t]+(?=\d{1,3}[.．、)）]\s*[A-Z])", line))
+        else:
+            lines.append(line)
+    for line in lines:
         english = ENGLISH_RANGE.match(line)
         if english:
             first, last = int(english[1]), int(english[2] or english[1])
@@ -339,6 +348,13 @@ def marked_line(line, bold, numbers):
 
 
 def parse_guide(text, numbers, bold=None):
+    # Replace one space per boundary to keep every font-style offset valid.
+    text = re.sub(r"[ \t](?=(?:Text|Dialogue|Recording|Conversation|Passage)\s*\d+\s*(?:$|[MWFB][:：]))",
+                  "\n", text, flags=re.I | re.M)
+    text = re.sub(r"[ \t](?=[MWFB][:：]\s)", "\n", text)
+    # Keep wrapped bold phrases together, including a tag on the following line.
+    if bold is not None:
+        text = re.sub(r"(?<=[a-zA-Z,])\r?\n(?=[a-z])", lambda m: " " * len(m[0]), text)
     texts = defaultdict(list)
     evidence = defaultdict(list)
     lengths = defaultdict(int)
@@ -367,7 +383,14 @@ def parse_guide(text, numbers, bold=None):
                 evidence[passage].append({**mark, "start": start + mark["start"], "end": start + mark["end"]})
 
     section = listening_section(lines)
-    for line, offset in zip(lines[section], line_offsets[section]):
+    indices = list(range(section.start, section.stop))
+    appendix = next((i for i in range(section.stop, len(lines))
+                     if re.search(r"听力原文|听力材料|录音原文|听力录音稿", lines[i])
+                     or re.match(r"^(?:Text|Dialogue|Recording|Conversation)\s*1\b", lines[i], re.I)), None)
+    if appendix is not None:
+        indices.extend(range(appendix, len(lines)))
+    for index in indices:
+        line, offset = lines[index], line_offsets[index]
         marker = PASSAGE.match(line)
         if marker:
             passage = int(marker[1])
