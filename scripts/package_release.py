@@ -12,9 +12,10 @@ from app import render_offline_page
 
 APP_FILES = (
     "Start.bat", "打开离线课堂.bat", "导入离线课件.bat", "使用说明.md", "app.py", "listening.py", "pdf_documents.py",
-    "import_review.py",
+    "import_review.py", "semantic.py",
 )
 REQUIRED_RUNTIME = (
+    "runtime/models/minilm.onnx", "runtime/models/vocab.txt", "runtime/python/onnxruntime/__init__.py",
     "runtime/python/python.exe", "runtime/python/numpy/__init__.py",
     "runtime/ffmpeg/ffmpeg.exe", "runtime/models/ggml-tiny.en.bin",
     "runtime/whisper/whisper-cli.exe", "vendor/pypdf/__init__.py",

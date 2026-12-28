@@ -14,6 +14,26 @@ from import_review import reconcile, regroup, transcript_candidates
 
 
 class ImportReviewTest(unittest.TestCase):
+    def test_incomplete_material_requires_teacher_review(self):
+        questions, groups = parse_questions("1. A. One B. Two C. Three\n2. A. One C. Three\n3. A. One B. Two C. Three")
+        for group in groups:
+            group["method"] = "matched"
+        for question in questions.values():
+            question["answer"] = "A"
+        warnings = []
+        app.check_import(questions, groups, {1, 2, 3, 4}, warnings)
+        self.assertIn("4", warnings[0])
+        self.assertEqual([group["method"] for group in groups], ["review", "review", "matched"])
+
+    def test_two_column_page_preserves_question_order(self):
+        from pdf_documents import layout_text
+        glyphs = [(x + i, y, char) for x, y, line in
+                  [(10, 90, "1. One"), (10, 70, "2. Two"), (60, 90, "3. Three"),
+                   (60, 70, "4. Four"), (45, 5, "第1页共2页")]
+                  for i, char in enumerate(line)]
+        self.assertEqual(layout_text(glyphs, 100, 100).splitlines(),
+                         ["1. One", "2. Two", "3. Three", "4. Four"])
+
     def test_spoken_ranges_and_unlabelled_transcript(self):
         questions, groups = parse_questions("Listening\n1. A) Red\n2. A) Blue\n3. A) Green")
         guide = ("[1] The train leaves the station shortly after noon.\n"

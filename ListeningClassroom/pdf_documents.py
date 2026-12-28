@@ -12,11 +12,38 @@ OCR = ROOT / "runtime" / "ocr"
 UNFORMATTED_SCAN = 2
 
 
-def extracted_text(page, raw):
+def layout_text(glyphs, width, height):
+    """Group glyphs by baseline, then read independent numbered columns in order."""
+    def rows(items):
+        lines = []
+        for x, y, char in sorted(items, key=lambda item: -item[1]):
+            if not lines or lines[-1][0] - y > 5:
+                lines.append((y, []))
+            lines[-1][1].append((x, char))
+        return [(y, "".join(c for _, c in sorted(line, key=lambda pair: pair[0])).strip())
+                for y, line in lines]
+
+    footer = [y for y, line in rows(glyphs) if y < height * .1 and
+              re.fullmatch(r"第\s*\d+\s*页\s*共\s*\d+\s*页", line)]
+    content = [item for item in glyphs if not any(abs(item[1] - y) < 3 for y in footer)]
+    left, right = [rows([item for item in content if (item[0] >= width / 2) == side])
+                   for side in (False, True)]
+    def numbers(lines):
+        return [int(m[1]) for _, line in lines if (m := re.match(r"^(\d{1,3})[.．、)]", line))]
+    first, second = numbers(left), numbers(right)
+    if len(first) >= 2 and len(second) >= 2 and max(first) < min(second):
+        ordered = left + right
+    else:
+        ordered = rows(content)
+    return "\n".join(line for _, line in ordered if line)
+
+
+def extracted_text(page, raw, layout=False):
     textpage = page.get_textpage()
     try:
         characters = []
         styles = bytearray()
+        glyphs = []
         previous = ""
         for index in range(textpage.count_chars()):
             value = raw.FPDFText_GetUnicode(textpage, index)
@@ -28,6 +55,13 @@ def extracted_text(page, raw):
                 continue
             previous = character
             characters.append("\n" if character == "\r" else character)
+            if layout and character not in "\r\n":
+                if character.isspace() and glyphs:
+                    x, y, _ = glyphs[-1]
+                else:
+                    x, bottom, _, top = textpage.get_charbox(index, loose=True)
+                    y = (bottom + top) / 2
+                glyphs.append((x, y, character))
             bold = False
             if not character.isspace():
                 weight = raw.FPDFText_GetFontWeight(textpage, index)
@@ -39,7 +73,13 @@ def extracted_text(page, raw):
                         raw.FPDFText_GetFontInfo(textpage, index, name, size, None)
                         bold = bool(re.search(rb"bold|heavy|black|demi|semibold", name.value, re.I))
             styles.append(bold)
-        return "".join(characters), styles
+        original = "".join(characters)
+        if glyphs:
+            restored = layout_text(glyphs, page.get_width(), page.get_height())
+            pattern = r"(?m)^\s*(\d{1,3})[.．、)]"
+            if len(set(re.findall(pattern, restored))) > len(set(re.findall(pattern, original))):
+                return restored, bytearray(len(restored))
+        return original, styles
     finally:
         textpage.close()
 
@@ -76,7 +116,7 @@ def recognize_page(page):
     return re.sub(r"(?<=[\u3400-\u9fff])[ \t]+(?=[\u3400-\u9fff])", "", text)
 
 
-def read_pdf(path, progress=None):
+def read_pdf(path, progress=None, layout=False):
     sys.path.insert(0, str(ROOT / "vendor"))
     try:
         try:
@@ -103,7 +143,7 @@ def read_pdf(path, progress=None):
     try:
         for index, page in enumerate(document, start=1):
             try:
-                text, marks = extracted_text(page, raw)
+                text, marks = extracted_text(page, raw, layout)
                 if sum(character.isalpha() for character in text) < 12 and any(page.get_objects()):
                     if progress is not None:
                         progress(index, len(document))

@@ -26,8 +26,9 @@ from zipfile import BadZipFile
 import numpy as np
 from numpy._core import _multiarray_umath
 
-from listening import ROOT, DOC_TYPES, attach_evidence, parse_questions, read_document, read_guide
+from listening import ROOT, DOC_TYPES, attach_evidence, parse_questions, parse_guide, read_document, read_guide
 from import_review import reconcile, regroup, transcript_candidates
+from semantic import suggest
 
 WEB = ROOT / "web"
 RUNTIME = ROOT / "runtime"
@@ -202,16 +203,45 @@ def update_job(key, state, detail):
         JOBS[key] = {"state": state, "detail": detail}
 
 
+def check_import(questions, points, expected, warnings):
+    numbers = set(map(int, questions))
+    missing = (expected | set(range(min(numbers), max(numbers) + 1))) - numbers
+    if missing:
+        warnings.append("试卷缺少题号 " + "、".join(map(str, sorted(missing))) + "，请核对原试卷并重新导入。")
+    counts = [len(q["options"]) for q in questions.values() if q["options"]]
+    common = max(set(counts), key=counts.count) if counts else 0
+    for point in points:
+        reasons = []
+        if missing and point is points[0]:
+            reasons.append("试卷题号与答案范围不完整。")
+        for number in point["nums"]:
+            question = questions[str(number)]
+            letters = "".join(option[0] for option in question["options"])
+            if common and (len(letters) < common or letters != "ABCD"[:len(letters)]):
+                reasons.append(f"第 {number} 题选项可能缺失或重复。")
+            if not question["answer"] or (letters and question["answer"] not in letters):
+                reasons.append(f"第 {number} 题答案缺失或与选项不符。")
+        if reasons:
+            if point["method"] == "matched":
+                point["method"] = "review"
+            point["review_reason"] = point.get("review_reason", "") + "".join(reasons)
+
+
 def process(key, inputs, title):
     folder = DATA / key
     try:
         update_job(key, "working", "正在读取试卷和答案解析。扫描 PDF 会逐页识别，请稍候…")
-        questions, groups = parse_questions(read_document(folder / inputs["paper"]["file"]))
+        paper = read_document(folder / inputs["paper"]["file"])
+        questions, groups = parse_questions(paper)
+        expected = set()
+        def collect_guide(text, bold, numbers):
+            candidates.extend(transcript_candidates(text, bold, numbers))
+            expected.update(parse_guide(text, set(range(1, 101)))[1])
         prompts, candidates = {}, []
         texts, answers, notes, evidence = read_guide(
             folder / inputs["guide"]["file"], set(map(int, questions)), groups, prompts,
             progress=lambda page, total: update_job(key, "working", f"正在识别扫描版答案解析，第 {page}/{total} 页…"),
-            candidate_reader=lambda *args: candidates.extend(transcript_candidates(*args)),
+            candidate_reader=collect_guide,
         )
         for num, question in questions.items():
             question.update(answer=answers.get(int(num), ""), explanation=notes.get(int(num), ""))
@@ -238,6 +268,13 @@ def process(key, inputs, title):
         points = reconcile(questions, groups, texts, evidence, candidates, heard, duration)
         if heard:
             refine(points, silence_ranges(folder), duration, audio_envelope(folder / "speech.wav"))
+        check_import(questions, points, expected, warnings)
+        if any(point["method"] in {"review", "manual"} for point in points):
+            update_job(key, "working", "正在本机查找可供试听的候选录音…")
+            try:
+                suggest(questions, points, heard)
+            except Exception as error:
+                warnings.append(f"语义辅助暂不可用，请手动试听。{type(error).__name__}")
         update_job(key, "working", "正在生成逐段播放音频…")
         for item in points:
             if item["start"] is not None:

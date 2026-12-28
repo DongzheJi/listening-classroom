@@ -72,7 +72,7 @@ def read_document(path):
     if suffix == ".docx":
         return read_word(path)[0]
     if suffix == ".pdf":
-        return read_pdf(path)[0]
+        return read_pdf(path, layout=True)[0]
     raw = path.read_bytes()
     for encoding in ("utf-8-sig", "gb18030"):
         try:

@@ -336,9 +336,31 @@ function drawTeacher(groupId) {
 function drawTeacherGroup() {
   teacher.group = teacher.lesson.groups.find((item) => item.id === Number($("teacher-group").value));
   const { group, lesson } = teacher;
+  const candidates = $("listen-candidates");
+  candidates.replaceChildren();
+  candidates.hidden = !needsReview(group) || !group.listen_candidates?.length;
+  for (const time of group.listen_candidates || []) {
+    const button = make("button", "button subtle", "试听 " + clock(time));
+    button.type = "button";
+    button.onclick = async () => {
+      source.currentTime = time;
+      state.previewEnd = time + 24;
+      try { await source.play(); }
+      catch (error) { status($("teacher-status"), error.message, true); }
+    };
+    candidates.append(button);
+  }
   source.pause();
   state.previewEnd = null;
   status($("trim-subtitle"), group.review_reason || (needsReview(group) ? "请试听确认这段录音对应所选小题。" : ""));
+  if (needsReview(group)) {
+    for (const number of group.nums) {
+      const target = lesson.groups.find((item) => item.id === lesson.questions[number].suggested_group);
+      if (target && target !== group) {
+        $("trim-subtitle").append(` 第 ${number} 题也可对照第 ${target.nums.join("、")} 题所在录音。`);
+      }
+    }
+  }
   $("teacher-questions").textContent = group.nums.map((n) => `${n}. ${lesson.questions[n].prompt || "原试卷仅提供选项"}`).join("\n");
   $("teacher-transcript").textContent = group.transcript || "暂无可对照的原文。";
   $("regroup-question").replaceChildren(...group.nums.map((n) => option(`第 ${n} 题`, n)));
